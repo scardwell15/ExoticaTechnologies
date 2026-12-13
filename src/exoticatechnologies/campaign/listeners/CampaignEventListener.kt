@@ -34,7 +34,6 @@ import exoticatechnologies.modifications.ShipModLoader
 import exoticatechnologies.modifications.ShipModifications
 import exoticatechnologies.modifications.exotics.ExoticData
 import exoticatechnologies.util.FireAllKotlin
-import exoticatechnologies.util.FleetMemberUtils
 import exoticatechnologies.util.Utilities
 import exoticatechnologies.util.shouldLog
 import lombok.extern.log4j.Log4j
@@ -252,10 +251,9 @@ class CampaignEventListener(permaRegister: Boolean) : BaseCampaignEventListener(
             playerMembers.addAll(playerResult.disabled)
             playerMembers.addAll(playerResult.destroyed)
             for (member in playerMembers) {
-                val mods = ShipModLoader.get(member, member.variant)
-                if (mods != null) {
+                if (ShipModLoader.getWholeShipMods(member, member.variant).isNotEmpty()) {
                     ExoticaTechHM.removeFromFleetMember(member)
-                    ShipModLoader.remove(member, member.variant)
+                    ShipModLoader.removeWholeShip(member)
                 }
             }
         }
@@ -266,17 +264,13 @@ class CampaignEventListener(permaRegister: Boolean) : BaseCampaignEventListener(
     }
 
     override fun runWhilePaused(): Boolean {
-        return FleetMemberUtils.moduleMap.isNotEmpty()
+        return false
     }
 
     override fun advance(v: Float) {
         if (mergeCheck && !Global.getSector().campaignUI.isShowingMenu && Global.getSector().campaignUI.currentInteractionDialog == null) {
             mergeCheck = false
             Utilities.mergeChipsIntoCrate(Global.getSector().playerFleet.cargo)
-        }
-
-        if (Global.getSector().campaignUI.currentCoreTab != CoreUITabId.REFIT) {
-            FleetMemberUtils.moduleMap.clear()
         }
 
         val checkFleets = false
@@ -473,7 +467,7 @@ class CampaignEventListener(permaRegister: Boolean) : BaseCampaignEventListener(
             for (member in fleet.fleetData.membersListCopy) {
                 if (!isInFleet(member.id, Global.getSector().playerFleet)) {
                     dlog(String.format("Removed mods for member %s", member.id))
-                    ShipModLoader.remove(member, member.variant)
+                    ShipModLoader.removeWholeShip(member)
                 }
             }
         }

@@ -9,6 +9,7 @@ import exoticatechnologies.config.FactionConfig
 import exoticatechnologies.config.FactionConfigLoader
 import exoticatechnologies.modifications.bandwidth.Bandwidth
 import exoticatechnologies.modifications.exotics.ExoticsGenerator
+import exoticatechnologies.modifications.modules.ShipModules
 import exoticatechnologies.modifications.upgrades.UpgradesGenerator
 import exoticatechnologies.util.Utilities
 import org.apache.log4j.Logger
@@ -78,19 +79,21 @@ object ShipModFactory {
         return fm.fleetData.fleet.faction?.id
     }
 
-    // Reverse case — exotic installed on child module only — is handled upstream by
-    // ExoticaTechHM.addToFleetMember, which decides the hullmod from the WHOLE ship's
-    // modifications (consolidateHullmod over ShipModLoader.getWholeShipMods), so the root
-    // and all module variants get the hullmod even when the first exotic lands on a child.
+    /**
+     * Gives every station module of [member]'s ship its own (bandwidth-only) modifications. Modules are walked by
+     * slot through [ShipModules]; shared stock module instances are first replaced by private clones, so the data
+     * can never land on a variant other ships also use.
+     */
     private fun generateForChildModules(member: FleetMemberAPI) {
-        val stationModules = member.variant?.stationModules ?: return
-        for ((slotId, _) in stationModules) {
-            val childVariant = member.variant?.getModuleVariant(slotId) ?: continue
-            val existing = ShipModLoader.get(member, childVariant)
-            if (existing == null) {
+        val root = member.variant ?: return
+        if (root.stationModules.isNullOrEmpty()) return
+        val ship = ShipModules.makeWritable(ShipModules.shipOf(root, member))
+        for (node in ShipModules.nodesOf(ship.rootVariant)) {
+            if (node.path.isEmpty() || node.variant.isStockVariant) continue
+            if (ShipModLoader.get(member, node.variant) == null) {
                 val childMods = ShipModifications()
-                childMods.bandwidth = generateBandwidth(member, getFaction(member), childVariant.hullSpec?.manufacturer)
-                ShipModLoader.set(member, childVariant, childMods)
+                childMods.bandwidth = generateBandwidth(member, getFaction(member), node.variant.hullSpec?.manufacturer)
+                ShipModLoader.set(member, node.variant, childMods)
             }
         }
     }

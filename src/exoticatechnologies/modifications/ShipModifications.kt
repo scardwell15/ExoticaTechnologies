@@ -57,7 +57,7 @@ class ShipModifications(var bandwidth: Float, var upgrades: ETUpgrades, var exot
     }
 
     /**
-     * Identically method to [hasAnyModifications], used in [ExoticaTechHM.addToFleetMember]
+     * Identical to [hasAnyModifications]; decides whether a ship needs the [ExoticaTechHM] hullmod (see [exoticatechnologies.hullmods.ExoticaHullmodSync])
      */
     fun shouldApplyHullmod(): Boolean {
         return (upgrades.hasUpgrades() || exotics.hasAnyExotic())

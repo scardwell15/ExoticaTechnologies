@@ -13,7 +13,7 @@ import exoticatechnologies.campaign.market.MarketManager;
 import exoticatechnologies.config.FactionConfigLoader;
 import exoticatechnologies.config.VariantConfigLoader;
 import exoticatechnologies.hullmods.ExoticaTechHM;
-import exoticatechnologies.hullmods.exotics.HullmodExoticHandler;
+import exoticatechnologies.modifications.modules.ShipModules;
 import exoticatechnologies.integration.indevo.IndEvoUtil;
 import exoticatechnologies.modifications.ShipModLoader;
 import exoticatechnologies.modifications.VariantTagProvider;
@@ -25,8 +25,6 @@ import exoticatechnologies.modifications.upgrades.UpgradesHandler;
 import exoticatechnologies.refit.RefitButtonAdder;
 import exoticatechnologies.ui.impl.shop.ShopManager;
 import exoticatechnologies.ui.impl.shop.overview.OverviewPanelUIPlugin;
-import exoticatechnologies.util.ModuleVariantHierarchy;
-import exoticatechnologies.util.FleetMemberUtils;
 import exoticatechnologies.util.Utilities;
 import lombok.extern.log4j.Log4j;
 import lunalib.lunaSettings.LunaSettings;
@@ -61,17 +59,13 @@ public class ETModPlugin extends BaseModPlugin {
         UpgradesHandler.initialize();
         ExoticsHandler.initialize();
         FactionConfigLoader.load();
-        // And cleanup the HullmodExoticHandler's map
-        HullmodExoticHandler.INSTANCE.reinitialize();
-        // And refresh caches for ModuleVariantHierarchy
-        ModuleVariantHierarchy.reinitialize();
-        // And refresh the VariantTagProvider's cache
+        // Forget module placements and parsed tags from any previous game
+        ShipModules.clear();
         VariantTagProvider.getInstance().clearCache();
     }
 
     @Override
     public void onGameLoad(boolean newGame) {
-        FleetMemberUtils.moduleMap.clear();
         ShopManager.getShopMenuUIPlugins().clear();
 
         ETModSettings.loadModSettings();
@@ -89,11 +83,8 @@ public class ETModPlugin extends BaseModPlugin {
         addListeners();
 
         Utilities.mergeChipsIntoCrate(Global.getSector().getPlayerFleet().getCargo());
-        // And cleanup the HullmodExoticHandler's map
-        HullmodExoticHandler.INSTANCE.reinitialize();
-        // And refresh caches for ModuleVariantHierarchy
-        ModuleVariantHierarchy.reinitialize();
-        // And refresh the VariantTagProvider's cache
+        // Forget module placements and parsed tags from any previous game
+        ShipModules.clear();
         VariantTagProvider.getInstance().clearCache();
     }
 
@@ -151,8 +142,8 @@ public class ETModPlugin extends BaseModPlugin {
             for (LocationAPI loc : Global.getSector().getAllLocations()) {
                 for (CampaignFleetAPI campaignFleetAPI : loc.getFleets()) {
                     for (FleetMemberAPI member : campaignFleetAPI.getFleetData().getMembersListCopy()) {
-                        ExoticaTechHM.removeHullModFromVariant(member.getVariant());
-                        ShipModLoader.remove(member, member.getVariant());
+                        ExoticaTechHM.removeFromFleetMember(member);
+                        ShipModLoader.removeWholeShip(member);
                         Console.showMessage("Cleared ET data from: " + member.getShipName());
                     }
                 }
@@ -190,18 +181,18 @@ public class ETModPlugin extends BaseModPlugin {
         if (cargo.getFleetData() != null) {
             for (FleetMemberAPI member : cargo.getFleetData().getMembersListCopy()) {
                 if (member.getVariant() != null) {
-                    ExoticaTechHM.removeHullModFromVariant(member.getVariant());
+                    ExoticaTechHM.removeFromFleetMember(member);
+                    ShipModLoader.removeWholeShip(member);
                 }
-                ShipModLoader.remove(member, member.getVariant());
             }
         }
 
         if (cargo.getMothballedShips() != null) {
             for (FleetMemberAPI member : cargo.getMothballedShips().getMembersListCopy()) {
                 if (member.getVariant() != null) {
-                    ExoticaTechHM.removeHullModFromVariant(member.getVariant());
+                    ExoticaTechHM.removeFromFleetMember(member);
+                    ShipModLoader.removeWholeShip(member);
                 }
-                ShipModLoader.remove(member, member.getVariant());
             }
         }
     }

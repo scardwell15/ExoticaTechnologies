@@ -35,19 +35,26 @@ class RefitButtonAdder : EveryFrameScript {
         var variant: HullVariantSpec? = null
         var requiresVariantUpdate = false
         /**
-         * The last root [FleetMemberAPI] the refit screen displayed.
-         *
-         * The refit screen edits exactly one ship at a time, so this is an unwavering, unambiguous
-         * marker for "which ship is being refitted" that survives the transient child [member]s the
-         * screen creates while a station module is selected. It is a stable *root identity marker*,
-         * not a variant-instance comparison: FleetMember ids are stable across the
-         * stock -> REFIT -> combat clone churn that makes [FleetMemberAPI.variant] instance
-         * equality unreliable (see [FleetMemberUtils.resolveWholeShipRootMember]).
-         *
-         * Set whenever [member] is a ship root (has a ship name), cleared when the refit screen
-         * closes. `null` outside the refit screen.
+         * The last ship root the refit screen displayed (the member and the display's working copy of its
+         * variant tree). The refit screen edits one ship at a time; while a station module tab is selected
+         * [member] is a transient module member, and these still name the ship it belongs to. The module
+         * topology ([exoticatechnologies.modifications.modules.ShipModules]) reads them to place module
+         * variants inside the right tree by instance identity. Both are null outside the refit screen.
          */
         private var rootMember: FleetMemberAPI? = null
+
+        private var rootVariant: HullVariantSpec? = null
+
+        /** Records [newMember]/[newVariant] as the displayed ship root when [newMember] is one (it has a ship name). */
+        private fun noteRoot(newMember: FleetMemberAPI?, newVariant: HullVariantSpec?) {
+            if (newMember?.shipName != null) {
+                rootMember = newMember
+                rootVariant = newVariant
+            }
+        }
+
+        @Synchronized
+        fun getRootVariant(): ShipVariantAPI? = rootVariant
 
         @Synchronized
         fun getRootMember() = rootMember
@@ -86,6 +93,7 @@ class RefitButtonAdder : EveryFrameScript {
             member = null
             variant = null
             rootMember = null
+            rootVariant = null
             return
         }
 
@@ -116,14 +124,6 @@ class RefitButtonAdder : EveryFrameScript {
                     if (child3 is UIPanelAPI) {
                         refitPanel = child3
                         member = getMember()
-                        // A ship root always carries a ship name; transient station-module members
-                        // the refit creates while a module tab is selected do not. Cache the last
-                        // displayed root so whole-ship flows can anchor on the actual ship being
-                        // refitted (see resolveWholeShipRootMember). Unambiguous: the refit displays one
-                        // ship at a time.
-                        if (member?.shipName != null) {
-                            rootMember = member
-                        }
                         if (member == null) //shipName check catches modules
                         {
                             removeExoticaButton()
@@ -132,6 +132,9 @@ class RefitButtonAdder : EveryFrameScript {
 
                         shipDisplay = invokeMethod("getShipDisplay", refitPanel!!) as UIPanelAPI?
                         variant = invokeMethod("getCurrentVariant", shipDisplay!!) as HullVariantSpec?
+                        // A ship root always carries a ship name; the transient station-module members the
+                        // refit creates while a module is selected do not. Remember the last displayed root.
+                        noteRoot(member, variant)
 
                         var child4 = child3.getChildrenCopy().find { hasMethodOfName("getColorFor", it) } as UIPanelAPI?
 
@@ -463,77 +466,12 @@ class RefitButtonAdder : EveryFrameScript {
 }
 
 /**
- * Returns the variant that should be used for hierarchy lookups for [this] member.
- *
- * When the refit screen is open and [this] is the currently-selected member,
- * returns [RefitButtonAdder.variant] (the hull spec from the ship display),
- * **not** [this.variant] (which might be stale while the refit screen is active).
- *
- * ## Cast risk: HullVariantSpec → ShipVariantAPI
- *
- * [RefitButtonAdder.variant] is typed as `HullVariantSpec?` (obtained via reflection
- * from the ship display). The `as ShipVariantAPI` cast succeeds if `HullVariantSpec`
- * implements `ShipVariantAPI` in the current game version. If not, this function
- * throws [ClassCastException] at runtime for the selected member in the refit screen.
- *
- * ## Child-member gap after fixVariant
- *
- * For child modules (when [RefitButtonAdder.member] is the root), this returns
- * [this.variant] for the child. After [exoticatechnologies.util.fixVariant] replaces
- * child variants *inside* the root variant tree with REFIT clones,
- * [FleetMemberAPI.variant] for child members still points to the original (stock)
- * variant. ModuleVariantHierarchy is keyed by stable hullVariantId strings — it does
- * not break the way the removed identity-based cache did — but the new REFIT clones
- * carry fresh hullVariantIds whose parent links are not registered until the caches
- * are refreshed with `reinitialize` / `refreshFleetCache`.
+ * The variant to read for [this] member: the refit display's working copy while the refit screen shows this
+ * member (the member's own variant is stale until the refit saves), otherwise [FleetMemberAPI.getVariant].
  */
 fun FleetMemberAPI.checkRefitVariant(): ShipVariantAPI {
     if (RefitButtonAdder.member == this) {
         return RefitButtonAdder.variant as ShipVariantAPI
     }
     return this.variant
-}
-
-/**
- * Returns the refit display working tree (the variant the refit screen is currently showing and
- * that gets re-bound to the fleet member on refit confirm), or null when the refit screen is
- * closed or not displaying a [ShipVariantAPI].
- *
- * Unlike [FleetMemberAPI.checkRefitVariant], this does NOT depend on which member happens to be
- * selected: it reads [RefitButtonAdder.variant] for whatever member the refit screen is editing.
- * A full-ship strip (uninstall) must reach this tree even when the user is editing a CHILD module,
- * because `rootFM.checkRefitVariant()` falls back to the root's own variant and would skip it.
- *
- * The `runCatching` guards the unchecked `HullVariantSpec -> ShipVariantAPI` cast documented on
- * [checkRefitVariant]; on a cast failure the display tree is simply unreachable and gets skipped.
- */
-fun getRefitDisplayVariant(): ShipVariantAPI? = runCatching { RefitButtonAdder.member?.checkRefitVariant() }.getOrNull()
-
-/**
- * O(1) refit-state attribution gate for whole-ship flows (install AND remove): returns the refit
- * display working tree only when it belongs to the ship [member] is a part of.
- *
- * The display tree is the tree the refit screen renders; it is a distinct object graph from the
- * campaign tree and holds NEW hullmod clones the campaign tree never touches, so an install must
- * mirror its tag/hullmod writes onto it or the edited module's live OP/costs never react (and a
- * remove must reach it too, else the strip is stale until a screen switch re-derives it). But that
- * tree belongs to EXACTLY ONE ship — the one the refit screen is editing — so an un-gated include
- * can leak a whole-ship write onto a different ship's objects (the original cross-ship bug, which
- * fuzzy hullVariantId comparisons cannot disambiguate for identical hulls).
- *
- * Attribution is by stable FleetMember id, never by hullVariantId:
- * - refit closed -> [RefitButtonAdder.getRootMember] is null -> this returns null (zero work);
- * - the acting root member (shipName present) -> tree included only when its id equals the
- *   cached refit root id;
- * - a transient station-module member (shipName null, created by the refit screen while a module
- *   tab is selected) -> attributed to the refit root itself, so the gate holds trivially.
- *
- * @param member the [FleetMemberAPI] entering the whole-ship flow
- * @return the display working tree when attributable to [member], else null
- */
-fun getRefitDisplayVariant(member: FleetMemberAPI): ShipVariantAPI? {
-    val refitRootMember = RefitButtonAdder.getRootMember() ?: return null
-    val actorRootId = if (member.shipName != null) member.id else refitRootMember.id
-    if (refitRootMember.id != actorRootId) return null
-    return runCatching { RefitButtonAdder.member?.checkRefitVariant() }.getOrNull()
 }

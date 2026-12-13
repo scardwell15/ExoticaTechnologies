@@ -36,6 +36,8 @@ class PersistentDataProvider: VariantTagProvider() {
         @JvmStatic
         val shipModificationMap: MutableMap<String, ShipModifications>
             get() {
+                // No sector (title screen, headless tests): nothing is stored, so hand back an empty map.
+                if (Global.getSector() == null) return HashMap()
                 if (Global.getSector().persistentData[ET_PERSISTENTUPGRADEMAP] == null) {
                     Global.getSector().persistentData[ET_PERSISTENTUPGRADEMAP] = HashMap<String, ShipModifications>()
                 }
